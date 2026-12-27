@@ -227,6 +227,33 @@ public final class DimensionProfile121 {
             ambient = 0.14f;
             skyFill = 0.40f;
             sunX = 0.75f; sunY = 0.45f; sunZ = 0.48f;
+        } else if (dim.contains("orbit") || dim.contains("moon") || dim.contains("mercury") || dim.contains("asteroid") || dim.contains("space")) {
+            sr = 0.004f; sg = 0.005f; sb = 0.010f;
+            fr = 0.006f; fg = 0.008f; fb = 0.015f;
+            daylight = 0.85f;
+            ambient = 0.12f;
+            skyFill = 0.06f;
+            cloudStrength = 0.0f;
+        } else if (dim.contains("mars")) {
+            sr = 0.56f; sg = 0.27f; sb = 0.15f;
+            fr = 0.62f; fg = 0.32f; fb = 0.18f;
+            daylight = Math.max(0.25f, daylight * 0.85f);
+            ambient = 0.11f;
+            skyFill = 0.28f;
+            cloudStrength = 0.0f;
+        } else if (dim.contains("venus")) {
+            sr = 0.72f; sg = 0.52f; sb = 0.20f;
+            fr = 0.78f; fg = 0.58f; fb = 0.24f;
+            daylight = 0.65f;
+            ambient = 0.16f;
+            skyFill = 0.42f;
+            cloudStrength = 0.45f;
+        } else if (dim.contains("rift") || dim.contains("otherside") || dim.contains("compact") || dim.contains("spatial")
+                || dim.contains("dungeon") || dim.contains("pocket") || dim.contains("abyss") || !level.dimensionType().hasSkyLight()) {
+            cloudStrength = 0.0f;
+            daylight = Math.min(daylight, 0.18f);
+            ambient = Math.max(ambient, 0.22f);
+            skyFill = Math.min(skyFill, 0.18f);
         }
 
         float moonGlow = daylight < 0.15f ? (s.darkNights ? 0.14f : 0.38f) : 0f;

@@ -643,7 +643,7 @@ public final class EntityAndItemCapture121 {
             var model = mc.getItemRenderer().getModel(stack, level, null, 0);
             if (model == null) { itemSkinMap.put(item, -1); return -1; }
             TextureAtlasSprite sp = model.getParticleIcon();
-            if (sp == null) { itemSkinMap.put(item, -1); return -1; }
+            if (sp == null || (sp.getName() != null && "missingno".equals(sp.getName().getPath()))) { itemSkinMap.put(item, -1); return -1; }
             int sw = sp.getWidth(), sh = sp.getHeight();
             if (sw <= 0 || sh <= 0) { itemSkinMap.put(item, -1); return -1; }
 

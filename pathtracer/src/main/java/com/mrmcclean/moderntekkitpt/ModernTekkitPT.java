@@ -86,6 +86,7 @@ public final class ModernTekkitPT {
     private final VulkanHardwareTracer tracer = new VulkanHardwareTracer();
     private String autotestOut = "";
     private boolean autotestVisible = false;
+    private DeepAuditRunner121 deepAudit = null;
     private boolean autotestStartedWorld = false;
     private boolean autotestWindowConfigured = false;
     private boolean autotestFinished = false;
@@ -101,7 +102,11 @@ public final class ModernTekkitPT {
         ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, PtConfig.SPEC);
         java.nio.file.Path gameDir = FMLPaths.GAMEDIR.get();
         String rawTrigger = resolveAutotestOut(gameDir);
-        if (rawTrigger.startsWith("VISIBLE|")) {
+        if (rawTrigger.startsWith("DEEP_AUDIT|")) {
+            this.autotestVisible = true;
+            this.autotestOut = rawTrigger.substring("DEEP_AUDIT|".length()).trim();
+            this.deepAudit = new DeepAuditRunner121(this.tracer, this.autotestOut);
+        } else if (rawTrigger.startsWith("VISIBLE|")) {
             this.autotestVisible = true;
             this.autotestOut = rawTrigger.substring("VISIBLE|".length()).trim();
         } else {
@@ -197,7 +202,11 @@ public final class ModernTekkitPT {
                 mc.options.pauseOnLostFocus = false;
                 long win = mc.getWindow().getWindow();
                 GLFW.glfwSetWindowSize(win, 1280, 720);
-                if (autotestVisible) {
+                if (deepAudit != null) {
+                    GLFW.glfwSetWindowAttrib(win, GLFW.GLFW_FOCUS_ON_SHOW, GLFW.GLFW_FALSE);
+                    GLFW.glfwShowWindow(win);
+                    LOG.info("[ModernTekkitPT-DeepAudit] Running BACKGROUND visible 1280x720 audit -> {}", autotestOut);
+                } else if (autotestVisible) {
                     GLFW.glfwShowWindow(win);
                     GLFW.glfwRestoreWindow(win);
                     GLFW.glfwFocusWindow(win);
@@ -318,8 +327,14 @@ public final class ModernTekkitPT {
     }
 
     private void onRenderTick(TickEvent.RenderTickEvent event) {
-        if (event.phase == TickEvent.Phase.END && !autotestOut.isEmpty() && !autotestFinished) {
-            stepSimplePlayerViewTest();
+        if (event.phase == TickEvent.Phase.END) {
+            if (deepAudit != null) {
+                if (!deepAudit.isFinished()) deepAudit.step(Minecraft.getInstance());
+                return;
+            }
+            if (!autotestOut.isEmpty() && !autotestFinished) {
+                stepSimplePlayerViewTest();
+            }
         }
     }
 

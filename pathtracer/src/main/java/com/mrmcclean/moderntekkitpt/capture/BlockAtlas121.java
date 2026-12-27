@@ -102,6 +102,7 @@ public final class BlockAtlas121 {
     public static final int FIRST_DYNAMIC_PALETTE_ID = 200;
     private int nextPaletteId = FIRST_DYNAMIC_PALETTE_ID;
     private int nextTile = 200;
+    private int fallbackAllocCount = 0;
     private boolean tableDirty = true;
     private boolean wellKnownTexturesLoaded = false;
 
@@ -365,9 +366,11 @@ public final class BlockAtlas121 {
     private int computeStateEntry(BlockState st) {
         Block block = st.getBlock();
         // Skip ALL invisible / technical blocks (Barrier, Structure Void, Light Block, Moving Piston, modded invisible
-        // barriers/ghost blocks) regardless of EntityBlock so they NEVER mesh using their red barrier particle icon!
+        // barriers/ghost blocks) regardless of EntityBlock, EXCEPT real LiquidBlocks (whose RenderShape is INVISIBLE
+        // because Minecraft renders fluids via LiquidBlockRenderer, not BakedModel!).
         RenderShape rs = st.getRenderShape();
-        if (rs == RenderShape.INVISIBLE || block instanceof BarrierBlock || block instanceof StructureVoidBlock) {
+        boolean isFluidBlock = (block instanceof LiquidBlock) || (!st.getFluidState().isEmpty() && rs == RenderShape.INVISIBLE && !(block instanceof BarrierBlock) && !(block instanceof StructureVoidBlock));
+        if (!isFluidBlock && (rs == RenderShape.INVISIBLE || block instanceof BarrierBlock || block instanceof StructureVoidBlock)) {
             if (st.hasProperty(BlockStateProperties.WATERLOGGED) && st.getValue(BlockStateProperties.WATERLOGGED)) {
                 return ID_WATER & 0xFFF;
             }
@@ -375,7 +378,7 @@ public final class BlockAtlas121 {
         }
         // Blocks rendered exclusively by BlockEntityRenderer (Single/Double Chests, Trapped/Ender Chests,
         // Shulker Boxes, Beds, Signs, Banners, Skulls, Decorated Pots, Conduits, etc.)
-        if (block instanceof EntityBlock && rs == RenderShape.ENTITYBLOCK_ANIMATED) {
+        if ((block instanceof EntityBlock && rs == RenderShape.ENTITYBLOCK_ANIMATED) || block instanceof SignBlock) {
             if (st.hasProperty(BlockStateProperties.WATERLOGGED) && st.getValue(BlockStateProperties.WATERLOGGED)) {
                 return ID_WATER & 0xFFF;
             }
@@ -495,9 +498,14 @@ public final class BlockAtlas121 {
         } catch (Throwable ignored) {}
         boolean isNonFullBox = vs != null && !vs.isEmpty() && !Block.isShapeFullBlock(vs);
 
-        if (block instanceof LiquidBlock) {
+        if (block instanceof LiquidBlock || (!st.getFluidState().isEmpty() && st.getRenderShape() == RenderShape.INVISIBLE)) {
             shape = SHAPE_LIQUID;
-            flags = (mat & MAT_WATER) != 0 ? FLAG_TRANSLUCENT : 0;
+            boolean opaqueThick = emission >= 10 || path.contains("molten") || path.contains("lava")
+                    || path.contains("oil") || path.contains("fuel") || path.contains("sludge")
+                    || path.contains("meat") || path.contains("latex") || path.contains("blood")
+                    || path.contains("slime") || path.contains("resin") || path.contains("plastic")
+                    || path.contains("sewage") || path.contains("diesel") || path.contains("paste");
+            flags = opaqueThick ? 0 : FLAG_TRANSLUCENT;
         } else if (block instanceof TorchBlock) {
             shape = SHAPE_BOX;
             flags = FLAG_CUTOUT | FLAG_BOX_UV;
@@ -559,19 +567,25 @@ public final class BlockAtlas121 {
             tintMask = 0x02;
         }
 
-        // Extract REAL 16x16 textures for ALL 6 faces
-        int[] faceTiles = (block instanceof LanternBlock)
+        // Extract REAL 16x16 textures for ALL 6 faces (using Forge IClientFluidTypeExtensions for modded fluids!)
+        int[] faceTiles = (shape == SHAPE_LIQUID)
+                ? extractFluidFaceTiles(st, block, ns, path, emission, mat, flags)
+                : (block instanceof LanternBlock)
                 ? extractLanternFaceTiles(st, path)
                 : (block instanceof CampfireBlock)
                 ? extractCampfireFaceTiles(path)
                 : extractSixFaceTiles(st, block, ns, path, emission, mat, shape, flags);
         if (faceTiles == null) faceTiles = extractSixFaceTiles(st, block, ns, path, emission, mat, shape, flags);
-        if (emission > 0 && id >= FIRST_DYNAMIC_PALETTE_ID) {
+        int effEmission = emission;
+        if (shape == SHAPE_LIQUID && effEmission == 0 && !st.getFluidState().isEmpty()) {
+            try { effEmission = st.getFluidState().getType().getFluidType().getLightLevel() & 15; } catch (Throwable ignored) {}
+        }
+        if (effEmission > 0 && id >= FIRST_DYNAMIC_PALETTE_ID) {
             if (block instanceof CampfireBlock) {
                 int rgb = path.contains("soul") ? 0x3CE0FF : 0xFF9A38;
-                blockLum[id] = (emission & 15) | ((rgb & 0xFFFFFF) << 8);
+                blockLum[id] = (effEmission & 15) | ((rgb & 0xFFFFFF) << 8);
             } else {
-                blockLum[id] = packBlockLumFromTile(faceTiles[2] & 0xFFFF, emission);
+                blockLum[id] = packBlockLumFromTile(faceTiles[2] & 0xFFFF, effEmission);
             }
         }
 
@@ -686,6 +700,48 @@ public final class BlockAtlas121 {
         }
     }
 
+    /** Extracts the real still texture + tint color of ANY vanilla or modded Fluid via Forge IClientFluidTypeExtensions. */
+    private int[] extractFluidFaceTiles(BlockState st, Block block, String ns, String path, int emission, int mat, int flags) {
+        boolean translucent = (flags & FLAG_TRANSLUCENT) != 0;
+        try {
+            var fs = st.getFluidState();
+            if (fs != null && !fs.isEmpty()) {
+                var fluid = fs.getType();
+                var ext = net.minecraftforge.client.extensions.common.IClientFluidTypeExtensions.of(fluid);
+                ResourceLocation stillTex = ext.getStillTexture();
+                int tintArgb = ext.getTintColor();
+                int tintRgb = tintArgb & 0xFFFFFF;
+                if (tintRgb == 0) tintRgb = 0xFFFFFF;
+                Minecraft mc = Minecraft.getInstance();
+                if (mc != null && stillTex != null) {
+                    var atlasTex = mc.getTextureAtlas(net.minecraft.world.inventory.InventoryMenu.BLOCK_ATLAS);
+                    TextureAtlasSprite sp = atlasTex.apply(stillTex);
+                    if (sp != null && sp.getName() != null && !"missingno".equals(sp.getName().getPath())) {
+                        ResourceLocation cacheKey = new ResourceLocation("moderntekkitpt",
+                                "fl_" + Integer.toHexString((stillTex.toString() + "|" + tintRgb + "|" + translucent).hashCode()));
+                        Integer existing = spriteTileCache.get(cacheKey);
+                        int tile;
+                        if (existing != null) {
+                            tile = existing;
+                        } else if (nextTile < GRID_COLS * GRID_COLS - 1) {
+                            tile = nextTile++;
+                            if (writeSpriteToTile(sp, tile, tintRgb, translucent)) {
+                                spriteTileCache.put(cacheKey, tile);
+                            } else {
+                                nextTile--;
+                                tile = -1;
+                            }
+                        } else {
+                            tile = -1;
+                        }
+                        if (tile >= 0) return new int[]{tile, tile, tile, tile, tile, tile};
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
     /** Extracts exact 6-face tiles (DOWN, UP, NORTH, SOUTH, WEST, EAST) from BakedModel quads! */
     private int[] extractSixFaceTiles(BlockState st, Block block, String ns, String path, int emission, int mat, int shape, int flags) {
         boolean translucent = (flags & FLAG_TRANSLUCENT) != 0;
@@ -712,6 +768,7 @@ public final class BlockAtlas121 {
             if (any != null) fallbackTile = allocOrReuseSpriteTile(any, translucent);
         }
         if (fallbackTile < 0) {
+            fallbackAllocCount++;
             fallbackTile = nextTile < GRID_COLS * GRID_COLS - 1 ? nextTile++ : 1;
             int rgb = deriveBlockColorRgb(st, ns, path, emission, mat);
             int cA = (translucent ? 0x88000000 : 0xFF000000) | rgb;
@@ -1118,9 +1175,12 @@ public final class BlockAtlas121 {
     public static String auditAllRegisteredBlocks() {
         BlockAtlas121 probe = new BlockAtlas121();
         probe.ensureRealBaseTextures();
-        int totalBlocks = 0, totalStates = 0, totalOres = 0, entityBlocks = 0;
+        int totalBlocks = 0, totalStates = 0, totalOres = 0, entityBlocks = 0, invisibleBlocks = 0;
+        int fluidBlocks = 0, fallbackBlocks = 0, fallbackFluids = 0, emissiveBlocks = 0;
         int swayCollisions = 0, wallTorchErrors = 0, litBleedErrors = 0, slabStoneErrors = 0, badTiles = 0, exceptions = 0;
         List<String> samples = new ArrayList<>();
+        List<String> fallbackSamples = new ArrayList<>();
+        List<String> fallbackFluidSamples = new ArrayList<>();
 
         for (Block block : Registry.BLOCK) {
             totalBlocks++;
@@ -1135,13 +1195,27 @@ public final class BlockAtlas121 {
             if (isOre) totalOres++;
             try {
                 BlockState def = block.defaultBlockState();
+                int prevFb = probe.fallbackAllocCount;
                 int pDef = probe.resolveState(def);
                 totalStates++;
                 int palId = pDef & 0xFFF;
                 if (def.isAir()) continue;
-                if (block instanceof EntityBlock && (def.getRenderShape() == RenderShape.ENTITYBLOCK_ANIMATED || def.getRenderShape() == RenderShape.INVISIBLE)) {
-                    entityBlocks++;
+                if (palId == 0) {
+                    if (block instanceof EntityBlock && def.getRenderShape() == RenderShape.ENTITYBLOCK_ANIMATED) entityBlocks++;
+                    else invisibleBlocks++;
                     continue;
+                }
+                if (def.getLightEmission() > 0) emissiveBlocks++;
+                boolean isFluid = block instanceof LiquidBlock;
+                if (isFluid) fluidBlocks++;
+                if (probe.fallbackAllocCount > prevFb) {
+                    fallbackBlocks++;
+                    if (isFluid) {
+                        fallbackFluids++;
+                        if (fallbackFluidSamples.size() < 20) fallbackFluidSamples.add(idStr);
+                    } else if (fallbackSamples.size() < 25) {
+                        fallbackSamples.add(idStr);
+                    }
                 }
                 // Check zero swaying-ID collisions on non-plants (especially ores, stone, metals, machines!)
                 boolean isSwayId = palId == 6 || palId == 18 || palId == 31 || palId == 32 || palId == 37
@@ -1200,8 +1274,8 @@ public final class BlockAtlas121 {
             }
         }
         return String.format(Locale.ROOT,
-                "BLOCKS_AUDIT totalBlocks=%d totalStates=%d totalOres=%d entityBlocks=%d swayCollisions=%d wallTorchErrors=%d litBleedErrors=%d slabStoneErrors=%d badTiles=%d exceptions=%d samples=%s",
-                totalBlocks, totalStates, totalOres, entityBlocks, swayCollisions, wallTorchErrors, litBleedErrors, slabStoneErrors, badTiles, exceptions, samples);
+                "BLOCKS_AUDIT totalBlocks=%d totalStates=%d totalOres=%d entityBlocks=%d invisibleBlocks=%d fluidBlocks=%d emissiveBlocks=%d fallbackBlocks=%d fallbackFluids=%d swayCollisions=%d wallTorchErrors=%d litBleedErrors=%d slabStoneErrors=%d badTiles=%d exceptions=%d samples=%s fallbackSample=%s fallbackFluidSample=%s",
+                totalBlocks, totalStates, totalOres, entityBlocks, invisibleBlocks, fluidBlocks, emissiveBlocks, fallbackBlocks, fallbackFluids, swayCollisions, wallTorchErrors, litBleedErrors, slabStoneErrors, badTiles, exceptions, samples, fallbackSamples, fallbackFluidSamples);
     }
 
     public boolean consumeDirty() { boolean d = tableDirty; tableDirty = false; return d; }

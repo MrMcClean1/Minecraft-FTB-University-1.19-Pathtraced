@@ -1,0 +1,26 @@
+modLoader="javafml"
+loaderVersion="[43,)"
+license="MIT"
+
+[[mods]]
+modId="moderntekkitpt"
+version="1.0.0"
+displayName="Modern Path Tracer (1.19.2)"
+authors="MrMcClean"
+description='''
+Vulkan Hardware Ray Tracing + ReSTIR GI + NVIDIA SER + SVGF Path Tracer for Minecraft 1.19.2 Forge.
+'''
+
+[[dependencies.moderntekkitpt]]
+modId="forge"
+mandatory=true
+versionRange="[43,)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.moderntekkitpt]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.19.2,1.20)"
+ordering="NONE"
+side="CLIENT"

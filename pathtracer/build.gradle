@@ -1,0 +1,76 @@
+plugins {
+    id 'java-library'
+    id 'net.minecraftforge.gradle' version '[6.0.24,6.2)'
+    id 'org.spongepowered.mixin' version '0.7.+'
+}
+
+version = '1.0.0'
+group = 'com.mrmcclean.moderntekkitpt'
+
+base {
+    archivesName = 'moderntekkitpt-1.19.2'
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+minecraft {
+    mappings channel: 'official', version: '1.19.2'
+    copyIdeResources = true
+    runs {
+        client {
+            workingDirectory project.file('run')
+            property 'forge.logging.console.level', 'info'
+            mods {
+                moderntekkitpt {
+                    source sourceSets.main
+                }
+            }
+        }
+    }
+}
+
+mixin {
+    add sourceSets.main, 'moderntekkitpt.refmap.json'
+    config 'moderntekkitpt.mixins.json'
+}
+
+jarJar.enable()
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.minecraftforge.net/' }
+}
+
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.19.2-43.4.5'
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+
+    implementation 'org.lwjgl:lwjgl-vulkan:3.3.1'
+    jarJar(group: 'org.lwjgl', name: 'lwjgl-vulkan', version: '[3.3.1,3.3.2)')
+}
+
+tasks.named('jar', Jar).configure {
+    archiveClassifier.set('slim')
+    manifest {
+        attributes([
+            'Specification-Title'     : 'moderntekkitpt',
+            'Specification-Vendor'    : 'MrMcClean',
+            'Specification-Version'   : '1',
+            'Implementation-Title'    : project.name,
+            'Implementation-Version'  : project.version,
+            'Implementation-Vendor'   : 'MrMcClean',
+            'MixinConfigs'            : 'moderntekkitpt.mixins.json'
+        ])
+    }
+    finalizedBy 'reobfJar'
+}
+
+tasks.named('jarJar') {
+    archiveClassifier.set('')
+    finalizedBy 'reobfJarJar'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+}

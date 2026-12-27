@@ -223,8 +223,19 @@ public final class WorldCapture121 {
                 if (ly < 0 || ly >= 256) continue;
                 for (int z = 0; z < 16; z++) {
                     for (int x = 0; x < 16; x++) {
-                        int packed = atlas.resolveState(sec.getBlockState(x, y, z));
-                        if (packed == 0) continue;
+                        BlockState st = sec.getBlockState(x, y, z);
+                        int packed = atlas.resolveState(st);
+                        if (packed == 0) {
+                            if (chunkLightCount < 64 && st.getLightEmission() > 0) {
+                                int lo = chunkLightCount * 4;
+                                scratchLights[lo] = baseX + x;
+                                scratchLights[lo + 1] = ly;
+                                scratchLights[lo + 2] = baseZ + z;
+                                scratchLights[lo + 3] = BlockAtlas121.ID_GLOWSTONE;
+                                chunkLightCount++;
+                            }
+                            continue;
+                        }
                         int pid = packed & 0xFFF;
                         int m4 = (packed >>> 12) & 0xF;
                         int colIdx = (x << 12) | (z << 8) | ly;

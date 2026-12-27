@@ -78,12 +78,12 @@ void volumetricClouds(vec3 roW, vec3 d, inout vec3 skyCol) {
     float hg = (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * cosTheta, 1.5));
     float phase = mix(0.28, 1.0, clamp(hg * 0.85, 0.0, 2.2));
 
-    vec3 sunCol = mix(vec3(0.08, 0.12, 0.22), mix(vec3(1.15, 0.52, 0.22), vec3(1.15, 1.10, 1.02), smoothstep(0.0, 0.32, sunH)), day);
-    sunCol = mix(sunCol, vec3(0.58, 0.62, 0.66) * max(day, 0.08), uRain * 0.85);
-    vec3 ambTop = mix(vec3(0.014, 0.022, 0.045), vec3(0.55, 0.66, 0.82), day);
-    vec3 ambBot = mix(vec3(0.008, 0.012, 0.024), vec3(0.24, 0.30, 0.38), day);
-    ambTop = mix(ambTop, vec3(0.45, 0.49, 0.54) * max(day, 0.08), uRain * 0.8);
-    ambBot = mix(ambBot, vec3(0.22, 0.25, 0.29) * max(day, 0.08), uRain * 0.8);
+    vec3 sunCol = mix(vec3(0.010, 0.015, 0.028), mix(vec3(1.15, 0.52, 0.22), vec3(1.15, 1.10, 1.02), smoothstep(0.0, 0.32, sunH)), day);
+    sunCol = mix(sunCol, vec3(0.58, 0.62, 0.66) * max(day, 0.04), uRain * 0.85);
+    vec3 ambTop = mix(vec3(0.004, 0.006, 0.013), vec3(0.55, 0.66, 0.82), day);
+    vec3 ambBot = mix(vec3(0.002, 0.003, 0.007), vec3(0.24, 0.30, 0.38), day);
+    ambTop = mix(ambTop, vec3(0.45, 0.49, 0.54) * max(day, 0.04), uRain * 0.8);
+    ambBot = mix(ambBot, vec3(0.22, 0.25, 0.29) * max(day, 0.04), uRain * 0.8);
 
     vec3 accum = vec3(0.0);
     float trans = 1.0;
@@ -106,7 +106,8 @@ void volumetricClouds(vec3 roW, vec3 d, inout vec3 skyCol) {
         t += dt;
     }
     float distFade = exp(-t0 / 1300.0) * smoothstep(0.015, 0.085, d.y);
-    float cloudAlpha = (1.0 - trans) * distFade;
+    float nightCloudFade = mix(0.38, 1.0, day);
+    float cloudAlpha = (1.0 - trans) * distFade * nightCloudFade;
     if (cloudAlpha > 1e-4) {
         vec3 cloudCol = accum / max(1.0 - trans, 1e-4);
         skyCol = mix(skyCol, cloudCol, cloudAlpha);
@@ -793,11 +794,16 @@ void main() {
             // the light on the water sets how well it mirrors: bright (open sky, sun, a torch beside it) it is a clear
             // mirror, in a dark cave it is a dull black pool; rain-pocked water scatters grazing sky glare so oceans
             // stay rich blue-teal instead of turning milky white against Distant Horizons LOD water!
-            float wLit = clamp(max(skyVis * (0.25 + 0.75 * uDaylight), dot(sunW, vec3(0.3, 0.6, 0.1)) + 2.0 * dot(torch, vec3(0.3, 0.6, 0.1))), 0.0, 1.0);
+            float wLit = clamp(max(skyVis * (0.14 + 0.86 * uDaylight), dot(sunW, vec3(0.3, 0.6, 0.1)) + 2.0 * dot(torch, vec3(0.3, 0.6, 0.1))), 0.0, 1.0);
             float f0 = fxOn(FX_CINEMATIC) ? 0.03 : 0.02;
             float rainDamp = mix(1.0, 0.48, uRain);
-            float F = min(fresnel(f0, dot(-d, wn)) * mix(0.3, 1.0, sqrt(wLit)) * rainDamp, mix(0.56, 0.38, uRain));
+            float nightDamp = mix(0.55, 1.0, uDaylight);
+            float F = min(fresnel(f0, dot(-d, wn)) * mix(0.25, 1.0, sqrt(wLit)) * rainDamp * nightDamp, mix(0.52, 0.36, uRain));
             vec3 R = RW;
+            // Suppress single-pixel reflected star/emissive firefly speckles on dark night water
+            float rCap = mix(0.14, 6.0, smoothstep(0.05, 0.45, uDaylight)) + 2.5 * dot(torch, vec3(0.3, 0.6, 0.1));
+            float rLum = dot(R, vec3(0.2126, 0.7152, 0.0722));
+            if (rLum > rCap) R *= rCap / rLum;
             if (fxOn(FX_CINEMATIC) && dot(sunW, vec3(1.0)) > 0.02) {
                 vec3 hv = normalize(uSunDir - d);
                 R += sunLight() * pow(max(dot(wn, hv), 0.0), 90.0) * 1.6;

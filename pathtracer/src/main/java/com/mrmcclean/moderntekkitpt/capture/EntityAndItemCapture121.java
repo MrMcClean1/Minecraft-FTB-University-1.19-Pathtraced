@@ -72,32 +72,43 @@ public final class EntityAndItemCapture121 {
     public static final int MAX_LIGHTS = 128;
     public static final int MAX_SKIN_LAYERS = 1024;
 
-    // Reflection handles for extracting ResourceLocation texture & active block-breaking cracks (one-time init)
-    private static final Field RT_STATE_FIELD;
-    private static final Field CS_TEX_FIELD;
-    private static final Field TS_TEX_FIELD;
-    private static final Field LR_DESTROYING_FIELD;
-    private static final Field GM_DESTROY_POS_FIELD;
+    // Reflection handles for extracting ResourceLocation texture & active block-breaking cracks (lazy init on render thread
+    // so mod-construction workers never trigger LevelRenderer / RenderType classloading during parallel Forge startup!)
+    private static volatile boolean reflectionInitDone = false;
+    private static Field RT_STATE_FIELD;
+    private static Field CS_TEX_FIELD;
+    private static Field TS_TEX_FIELD;
+    private static Field LR_DESTROYING_FIELD;
+    private static Field GM_DESTROY_POS_FIELD;
 
-    static {
+    private static void ensureReflectionInit() {
+        if (reflectionInitDone) return;
+        reflectionInitDone = true;
         Field fState = null, fTex = null, fRl = null, fDest = null, fGmPos = null;
         try {
             Class<?> crt = Class.forName("net.minecraft.client.renderer.RenderType$CompositeRenderType");
-            fState = crt.getDeclaredField("state");
-            fState.setAccessible(true);
             Class<?> cs = Class.forName("net.minecraft.client.renderer.RenderType$CompositeState");
-            fTex = cs.getDeclaredField("textureState");
-            fTex.setAccessible(true);
-            fRl = RenderStateShard.TextureStateShard.class.getDeclaredField("texture");
-            fRl.setAccessible(true);
+            for (Field f : crt.getDeclaredFields()) {
+                if (f.getType() == cs) { f.setAccessible(true); fState = f; break; }
+            }
+            for (Field f : cs.getDeclaredFields()) {
+                if (RenderStateShard.EmptyTextureStateShard.class.isAssignableFrom(f.getType())) { f.setAccessible(true); fTex = f; break; }
+            }
+            for (Field f : RenderStateShard.TextureStateShard.class.getDeclaredFields()) {
+                if (Optional.class.isAssignableFrom(f.getType())) { f.setAccessible(true); fRl = f; break; }
+            }
         } catch (Throwable ignored) {}
         try {
-            fDest = LevelRenderer.class.getDeclaredField("destroyingBlocks");
-            fDest.setAccessible(true);
+            for (Field f : LevelRenderer.class.getDeclaredFields()) {
+                if (it.unimi.dsi.fastutil.ints.Int2ObjectMap.class.isAssignableFrom(f.getType())) {
+                    f.setAccessible(true); fDest = f; break;
+                }
+            }
         } catch (Throwable ignored) {}
         try {
-            fGmPos = MultiPlayerGameMode.class.getDeclaredField("destroyBlockPos");
-            fGmPos.setAccessible(true);
+            for (Field f : MultiPlayerGameMode.class.getDeclaredFields()) {
+                if (f.getType() == BlockPos.class) { f.setAccessible(true); fGmPos = f; break; }
+            }
         } catch (Throwable ignored) {}
         RT_STATE_FIELD = fState;
         CS_TEX_FIELD = fTex;
@@ -212,6 +223,7 @@ public final class EntityAndItemCapture121 {
         quadCount = 0;
         lightCount = 0;
         if (level == null || camera == null) return;
+        ensureReflectionInit();
 
         Vec3 camPos = camera.getPosition();
         // MUST match DimensionProfile121's exact uCamBlock (paramsI[4..6]) including bobView/bobHurt offset!

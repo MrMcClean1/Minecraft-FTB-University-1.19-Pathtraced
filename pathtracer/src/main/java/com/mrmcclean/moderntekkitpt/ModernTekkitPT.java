@@ -175,8 +175,10 @@ public final class ModernTekkitPT {
         Minecraft mc = Minecraft.getInstance();
         while (KEY_TOGGLE_PT.consumeClick()) {
             tracer.toggle();
+            LOG.info("[ModernTekkitPT] Toggle -> {}", tracer.summary());
             if (mc.player != null) {
-                mc.player.displayClientMessage(Component.literal("[ModernTekkitPT] " + tracer.summary()), true);
+                String msg = tracer.isPathBActive() ? "[Path Tracer] ON (Vulkan RT)" : "[Path Tracer] OFF (Vanilla)";
+                mc.player.displayClientMessage(Component.literal(msg), true);
             }
         }
         while (KEY_F5_CAMERA_STYLE.consumeClick()) {
@@ -231,10 +233,57 @@ public final class ModernTekkitPT {
                 ? RenderLevelStageEvent.Stage.AFTER_WEATHER
                 : RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS;
         if (event.getStage() == targetStage) {
-            tracer.onFrameEnd(event.getCamera(), event.getProjectionMatrix(), event.getPoseStack().last().pose(), event.getPartialTick());
+            float pt = event.getPartialTick();
+            tracer.onFrameEnd(event.getCamera(), event.getProjectionMatrix(), event.getPoseStack().last().pose(), pt);
             if (tracer.isPathBActive()) {
+                renderModdedOverlaysAfterPt(mc, event.getCamera(), event.getPoseStack(), pt);
                 renderTargetedBlockOutline(mc, event);
             }
+        }
+    }
+
+    private static void renderModdedOverlaysAfterPt(Minecraft mc, net.minecraft.client.Camera cam, PoseStack ps, float partialTick) {
+        if (mc == null || mc.level == null || cam == null) return;
+        Vec3 camPos = cam.getPosition();
+        int ccx = Mth.floor(camPos.x) >> 4;
+        int ccz = Mth.floor(camPos.z) >> 4;
+        var dispatcher = mc.getBlockEntityRenderDispatcher();
+        MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
+        boolean prevPolyOffset = GL11C.glIsEnabled(GL11C.GL_POLYGON_OFFSET_FILL);
+        GL11C.glEnable(GL11C.GL_DEPTH_TEST);
+        GL11C.glDepthFunc(GL11C.GL_LEQUAL);
+        GL11C.glEnable(GL11C.GL_POLYGON_OFFSET_FILL);
+        GL11C.glPolygonOffset(-1.0f, -2.0f);
+        try {
+            for (int dx = -3; dx <= 3; dx++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    var chunk = mc.level.getChunk(ccx + dx, ccz + dz, net.minecraft.world.level.chunk.ChunkStatus.FULL, false);
+                    if (!(chunk instanceof net.minecraft.world.level.chunk.LevelChunk lc)) continue;
+                    for (var be : lc.getBlockEntities().values()) {
+                        if (be == null || be.isRemoved()) continue;
+                        if (be instanceof net.minecraft.world.level.block.entity.ChestBlockEntity
+                                || be instanceof net.minecraft.world.level.block.entity.EnderChestBlockEntity
+                                || be instanceof net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity
+                                || be instanceof net.minecraft.world.level.block.entity.CampfireBlockEntity) continue;
+                        if (dispatcher.getRenderer(be) == null) continue;
+                        BlockPos bp = be.getBlockPos();
+                        double ddx = (bp.getX() + 0.5) - camPos.x;
+                        double ddy = (bp.getY() + 0.5) - camPos.y;
+                        double ddz = (bp.getZ() + 0.5) - camPos.z;
+                        if (ddx * ddx + ddy * ddy + ddz * ddz > 64.0 * 64.0) continue;
+                        ps.pushPose();
+                        ps.translate(bp.getX() - camPos.x, bp.getY() - camPos.y, bp.getZ() - camPos.z);
+                        try {
+                            dispatcher.render(be, partialTick, ps, buffers);
+                        } catch (Throwable ignored) {}
+                        ps.popPose();
+                    }
+                }
+            }
+            buffers.endBatch();
+        } finally {
+            GL11C.glPolygonOffset(0.0f, 0.0f);
+            if (!prevPolyOffset) GL11C.glDisable(GL11C.GL_POLYGON_OFFSET_FILL);
         }
     }
 

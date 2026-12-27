@@ -149,22 +149,25 @@ float waterCaustics(vec2 xz) {
     return clamp(ridge, 0.0, 1.0);
 }
 
-// Water waves: three travelling ripples summed; distance & grazing-angle attenuation prevents far horizontal Moire striping.
+// Water waves: multi-directional ripples with strict grazing-angle & distance Nyquist damping
+// so close-up water ripples gently while distant lakes/oceans stay calm with zero horizontal Moire striping.
 vec3 waveNormal(vec2 xz, float dist, float cosView) {
-    // Smooth Nyquist anti-aliasing: fade fine ripples before they drop below 1 pixel on distant/grazing water
-    float lodMid  = smoothstep(85.0, 16.0, dist) * smoothstep(0.06, 0.28, cosView);
-    float lodFine = smoothstep(50.0, 10.0, dist) * smoothstep(0.10, 0.38, cosView);
-    float lodBase = smoothstep(140.0, 24.0, dist) * smoothstep(0.04, 0.28, cosView);
+    float lodBase = smoothstep(64.0, 10.0, dist) * smoothstep(0.12, 0.52, cosView);
+    float lodMid  = smoothstep(42.0,  8.0, dist) * smoothstep(0.16, 0.55, cosView);
+    float lodFine = smoothstep(26.0,  6.0, dist) * smoothstep(0.20, 0.60, cosView);
+    if (lodBase < 0.002) return vec3(0.0, 1.0, 0.0);
+    // Subtle organic phase warp prevents straight parallel stripes across large oceans
+    float warp = valueNoise(xz * 0.22 + vec2(uTime * 0.08, -uTime * 0.06)) * 1.4;
     vec2 g = vec2(0.0);
-    const vec2 D0 = vec2(0.8, 0.6), D1 = vec2(-0.5, 0.86), D2 = vec2(0.2, -0.98);
-    g += D0 * (0.042 * lodBase) * cos(dot(D0, xz) * 1.9 + uTime * 1.5);
-    g += D1 * (0.032 * lodMid)  * cos(dot(D1, xz) * 3.1 + uTime * 2.2);
-    g += D2 * (0.018 * lodFine) * cos(dot(D2, xz) * 5.3 + uTime * 3.1);
+    const vec2 D0 = vec2(0.82, 0.57), D1 = vec2(-0.47, 0.88), D2 = vec2(0.24, -0.97);
+    g += D0 * (0.026 * lodBase) * cos(dot(D0, xz) * 1.7 + warp + uTime * 1.4);
+    g += D1 * (0.019 * lodMid)  * cos(dot(D1, xz) * 2.9 - warp * 0.7 + uTime * 2.1);
+    g += D2 * (0.011 * lodFine) * cos(dot(D2, xz) * 4.9 + uTime * 2.9);
     if (fxOn(FX_CINEMATIC)) {
-        const vec2 D3 = vec2(-0.92, -0.39);
-        g += D3 * (0.010 * lodFine) * cos(dot(D3, xz) * 7.6 + uTime * 3.8);
+        const vec2 D3 = vec2(-0.91, -0.41);
+        g += D3 * (0.007 * lodFine) * cos(dot(D3, xz) * 7.1 + uTime * 3.5);
         g *= 0.85;
     }
-    g *= 0.7 + uWind;
+    g *= 0.65 + 0.75 * uWind;
     return normalize(vec3(-g.x, 1.0, -g.y));
 }

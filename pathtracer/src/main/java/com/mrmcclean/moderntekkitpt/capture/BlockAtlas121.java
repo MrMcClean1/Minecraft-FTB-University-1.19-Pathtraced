@@ -364,18 +364,22 @@ public final class BlockAtlas121 {
 
     private int computeStateEntry(BlockState st) {
         Block block = st.getBlock();
-        // Blocks rendered exclusively by BlockEntityRenderer (Single/Double Chests, Trapped/Ender Chests,
-        // Shulker Boxes, Beds, Signs, Banners, Skulls, Decorated Pots, Conduits, Sophisticated Storage chests, etc.)
-        // are captured in exact 3D with animated lids & latches by EntityAndItemCapture121. Skip them in the static
-        // chunk mesh to prevent z-fighting (preserving static water if waterlogged!).
-        if (block instanceof EntityBlock) {
-            RenderShape rs = st.getRenderShape();
-            if (rs == RenderShape.ENTITYBLOCK_ANIMATED || rs == RenderShape.INVISIBLE) {
-                if (st.hasProperty(BlockStateProperties.WATERLOGGED) && st.getValue(BlockStateProperties.WATERLOGGED)) {
-                    return ID_WATER & 0xFFF;
-                }
-                return 0;
+        // Skip ALL invisible / technical blocks (Barrier, Structure Void, Light Block, Moving Piston, modded invisible
+        // barriers/ghost blocks) regardless of EntityBlock so they NEVER mesh using their red barrier particle icon!
+        RenderShape rs = st.getRenderShape();
+        if (rs == RenderShape.INVISIBLE || block instanceof BarrierBlock || block instanceof StructureVoidBlock) {
+            if (st.hasProperty(BlockStateProperties.WATERLOGGED) && st.getValue(BlockStateProperties.WATERLOGGED)) {
+                return ID_WATER & 0xFFF;
             }
+            return 0;
+        }
+        // Blocks rendered exclusively by BlockEntityRenderer (Single/Double Chests, Trapped/Ender Chests,
+        // Shulker Boxes, Beds, Signs, Banners, Skulls, Decorated Pots, Conduits, etc.)
+        if (block instanceof EntityBlock && rs == RenderShape.ENTITYBLOCK_ANIMATED) {
+            if (st.hasProperty(BlockStateProperties.WATERLOGGED) && st.getValue(BlockStateProperties.WATERLOGGED)) {
+                return ID_WATER & 0xFFF;
+            }
+            return 0;
         }
         int emission = st.getLightEmission() & 0x0F;
         int mat = classifyMaterialFlags(st);
@@ -689,9 +693,11 @@ public final class BlockAtlas121 {
         int fallbackTile = -1;
 
         for (int f = 0; f < 6; f++) {
-            TextureAtlasSprite sp = findExactFaceSprite(st, SIX_DIRS[f]);
-            if (sp != null) {
-                int t = allocOrReuseSpriteTile(sp, translucent);
+            List<TextureAtlasSprite> sps = findFaceSprites(st, SIX_DIRS[f]);
+            if (!sps.isEmpty()) {
+                int t = sps.size() == 1
+                        ? allocOrReuseSpriteTile(sps.get(0), translucent)
+                        : allocOrReuseCompositeTile(sps, translucent);
                 if (t >= 0) {
                     out[f] = t;
                     if (fallbackTile < 0) fallbackTile = t;
@@ -841,27 +847,103 @@ public final class BlockAtlas121 {
         } catch (Throwable ignored) {}
     }
 
-    /** Finds the exact BakedQuad sprite facing `dir` (checks both culled-face quads AND unculled general quads by quad.getDirection()!). */
-    private static TextureAtlasSprite findExactFaceSprite(BlockState st, Direction dir) {
-        try {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc == null || mc.getBlockRenderer() == null) return null;
-            BakedModel model = mc.getBlockRenderer().getBlockModel(st);
-            if (model == null) return null;
-            List<BakedQuad> quads = model.getQuads(st, dir, MODEL_RNG, ModelData.EMPTY, null);
-            if (quads != null && !quads.isEmpty() && quads.get(0).getSprite() != null) {
-                return quads.get(0).getSprite();
+    private int allocOrReuseCompositeTile(List<TextureAtlasSprite> sprites, boolean translucent) {
+        if (sprites == null || sprites.isEmpty()) return -1;
+        if (sprites.size() == 1) return allocOrReuseSpriteTile(sprites.get(0), translucent);
+        StringBuilder keySb = new StringBuilder(translucent ? "ctr_" : "c_");
+        for (TextureAtlasSprite sp : sprites) {
+            if (sp != null && sp.getName() != null) {
+                keySb.append(sp.getName().toString()).append('|');
             }
-            List<BakedQuad> general = model.getQuads(st, null, MODEL_RNG, ModelData.EMPTY, null);
-            if (general != null && !general.isEmpty()) {
-                for (BakedQuad q : general) {
-                    if (q.getDirection() == dir && q.getSprite() != null) return q.getSprite();
+        }
+        ResourceLocation cacheKey = new ResourceLocation("moderntekkitpt", "comp_" + Integer.toHexString(keySb.toString().hashCode()));
+        Integer existing = spriteTileCache.get(cacheKey);
+        if (existing != null) return existing;
+        if (nextTile >= GRID_COLS * GRID_COLS - 1) return -1;
+        int tile = nextTile++;
+        if (!writeSpriteToTile(sprites.get(0), tile, 0xFFFFFF, translucent)) {
+            nextTile--;
+            return -1;
+        }
+        for (int i = 1; i < sprites.size(); i++) {
+            compositeSpriteOntoTile(sprites.get(i), tile, translucent);
+        }
+        spriteTileCache.put(cacheKey, tile);
+        return tile;
+    }
+
+    private void compositeSpriteOntoTile(TextureAtlasSprite sprite, int tile, boolean translucent) {
+        try {
+            if (sprite == null) return;
+            int sw = Math.max(1, sprite.getWidth());
+            int sh = Math.max(1, sprite.getHeight());
+            if (sh > sw) sh = sw;
+            int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
+            int ty = (tile >> GRID_SHIFT) * TILE_PX;
+            for (int y = 0; y < TILE_PX; y++) {
+                int sy = Math.min(sh - 1, (y * sh) / TILE_PX);
+                for (int x = 0; x < TILE_PX; x++) {
+                    int sx = Math.min(sw - 1, (x * sw) / TILE_PX);
+                    int abgr = sprite.getPixelRGBA(0, sx, sy);
+                    int sa = (abgr >>> 24) & 0xFF;
+                    if (sa < 16) continue;
+                    int sb = (abgr >>> 16) & 0xFF;
+                    int sg = (abgr >>> 8) & 0xFF;
+                    int sr = abgr & 0xFF;
+                    int idx = (ty + y) * ATLAS_W + (tx + x);
+                    int dst = atlas[idx];
+                    int da = (dst >>> 24) & 0xFF;
+                    int dr = (dst >>> 16) & 0xFF, dg = (dst >>> 8) & 0xFF, db = dst & 0xFF;
+                    int oa = Math.max(da, sa);
+                    if (translucent && oa > 200) oa = 150;
+                    int inv = 255 - sa;
+                    int or = (sr * sa + dr * inv) / 255;
+                    int og = (sg * sa + dg * inv) / 255;
+                    int ob = (sb * sa + db * inv) / 255;
+                    atlas[idx] = (oa << 24) | (or << 16) | (og << 8) | ob;
                 }
             }
-            return null;
-        } catch (Throwable ignored) {
-            return null;
-        }
+            pendingTiles.add(tile);
+        } catch (Throwable ignored) {}
+    }
+
+    /** Finds all non-missingno BakedQuad sprites facing `dir` (supports multi-layer modded machine faces like Thermal/Mekanism/AE2). */
+    private static List<TextureAtlasSprite> findFaceSprites(BlockState st, Direction dir) {
+        List<TextureAtlasSprite> out = new ArrayList<>(2);
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.getBlockRenderer() == null) return out;
+            BakedModel model = mc.getBlockRenderer().getBlockModel(st);
+            if (model == null) return out;
+            List<BakedQuad> quads = model.getQuads(st, dir, MODEL_RNG, ModelData.EMPTY, null);
+            if (quads != null) {
+                for (BakedQuad q : quads) {
+                    TextureAtlasSprite sp = q.getSprite();
+                    if (sp != null && sp.getName() != null && !"missingno".equals(sp.getName().getPath()) && !out.contains(sp)) {
+                        out.add(sp);
+                    }
+                }
+            }
+            if (out.isEmpty()) {
+                List<BakedQuad> general = model.getQuads(st, null, MODEL_RNG, ModelData.EMPTY, null);
+                if (general != null) {
+                    for (BakedQuad q : general) {
+                        if (q.getDirection() != dir) continue;
+                        TextureAtlasSprite sp = q.getSprite();
+                        if (sp != null && sp.getName() != null && !"missingno".equals(sp.getName().getPath()) && !out.contains(sp)) {
+                            out.add(sp);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    /** Finds the exact BakedQuad sprite facing `dir` (checks both culled-face quads AND unculled general quads by quad.getDirection()!). */
+    private static TextureAtlasSprite findExactFaceSprite(BlockState st, Direction dir) {
+        List<TextureAtlasSprite> sps = findFaceSprites(st, dir);
+        return sps.isEmpty() ? null : sps.get(0);
     }
 
     private static TextureAtlasSprite findAnySprite(BlockState st) {
@@ -871,8 +953,11 @@ public final class BlockAtlas121 {
             BakedModel model = mc.getBlockRenderer().getBlockModel(st);
             if (model == null) return null;
             List<BakedQuad> general = model.getQuads(st, null, MODEL_RNG, ModelData.EMPTY, null);
-            if (general != null && !general.isEmpty() && general.get(0).getSprite() != null) {
-                return general.get(0).getSprite();
+            if (general != null) {
+                for (BakedQuad q : general) {
+                    TextureAtlasSprite sp = q.getSprite();
+                    if (sp != null && sp.getName() != null && !"missingno".equals(sp.getName().getPath())) return sp;
+                }
             }
             return model.getParticleIcon(ModelData.EMPTY);
         } catch (Throwable ignored) {
